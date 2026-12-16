@@ -1,0 +1,15 @@
+# CARDION Phase 3 - direct dependencies.
+# Versions are pinned to the exact versions validated on Python 3.14.5.
+# Regenerate the full lock with:
+#   .venv\Scripts\python.exe -m pip freeze > requirements-lock.txt
+
+numpy==2.4.4
+scipy==1.17.1
+pandas==3.0.3
+matplotlib==3.10.9
+pyarrow==24.0.0
+PyYAML==6.0.3
+PyWavelets==1.10.0
+
+# Development / test only
+pytest==9.2.0

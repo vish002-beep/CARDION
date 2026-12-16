@@ -1,0 +1,41 @@
+# CARDION Phase 3 - base configuration.
+# No path is assumed: dataset discovery validates a candidate list and fails
+# loudly if none of them looks like the MSCardio dataset.
+
+project:
+  name: CARDION
+  phase: 3
+
+dataset:
+  # Candidate dataset roots, relative to the project root, tried in order.
+  candidates:
+    - research/MSCardio/MSCardio
+    - research/MSCardio
+    - datasets/MSCardio/MSCardio
+    - datasets/MSCardio
+    - MSCardio
+  required_subdir_prefix: Subject_
+  # A candidate is accepted only if it is a directory containing at least this
+  # many entry paths starting with required_subdir_prefix.
+  min_subject_dirs: 1
+
+signals:
+  primary_file: scg.csv
+  raw_file: uncalibrated_scg.csv
+  recording_metadata: recording_metadata.json
+  general_metadata: general_metadata.json
+  subject_table: info/all_subject_info.csv
+  required_columns: [time, seconds_elapsed, x, y, z]
+  # The dataset does not document units. Values are consistent with m/s^2.
+  # Treated as an explicit assumption, never as established fact.
+  assumed_units: "m/s^2"
+  units_are_documented: false
+
+session:
+  # Recordings captured within this window are treated as one session cluster.
+  # Derived by us so that participant grouping can be joined by session.
+  cluster_gap_s: 1800
+
+output:
+  artifacts_dir: artifacts
+  figures_dir: documentation/figures

@@ -1,0 +1,76 @@
+# CARDION Phase 3 - quality-control thresholds.
+#
+# Every value here is an EXPLORATORY HEURISTIC, not a validated criterion.
+# MSCardio has no ground truth, so none of these thresholds can be optimised.
+# They exist to separate measurable facts from interpretation, and the
+# rationale for each is recorded in `rationale` and reproduced in the report.
+
+gap_rel_factor: 3.0
+gap_abs_floor_s: 0.05
+
+rate_window_s: 10.0
+rate_unstable_cv: 0.05
+
+jitter_cv_flag: 0.10
+
+duplicate_sample_frac: 0.30
+
+cap_sample_count: 9999
+
+short_duration_s: 30.0
+min_analyzable_duration_s: 10.0
+
+flatline_std: 1.0e-6
+flatline_run_frac: 0.10
+
+clip_fraction: 0.001
+
+coarse_quant_step: 0.05
+
+rationale:
+  gap_rel_factor: >-
+    A gap is declared when an inter-sample interval exceeds this multiple of
+    the recording's median interval. Three times the median catches a single
+    missing sample on a regular stream while tolerating normal delivery jitter.
+  gap_abs_floor_s: >-
+    Absolute floor applied together with gap_rel_factor. At 200-400 Hz a
+    three-times-median rule alone would be 7-15 ms, which flags ordinary
+    scheduling jitter as a gap. The floor prevents that.
+  rate_window_s: >-
+    Window length used to test sampling-rate stability within one recording.
+  rate_unstable_cv: >-
+    Coefficient of variation of per-window sampling rate above which the
+    recording is flagged as rate-unstable. 5 percent is a conservative
+    starting point; the observed distribution is reported alongside so the
+    choice can be revised from data rather than assumed.
+  jitter_cv_flag: >-
+    Inter-sample interval coefficient of variation above which delivery is
+    flagged as irregular. Reported, never used for exclusion.
+  duplicate_sample_frac: >-
+    Fraction of consecutive sample pairs that are float-equal after CSV parse
+    above which the recording is flagged. Each sample is compared with the
+    preceding sample (a run of two means one value was delivered twice). A
+    device that repeats every sample reports roughly twice the true
+    information rate; this flag records that the nominal sampling frequency
+    overstates the content.
+  cap_sample_count: >-
+    An exact sample count that recurs across the corpus indicates a recording
+    cap rather than a natural recording end. Observed value in MSCardio.
+  short_duration_s: >-
+    Recordings shorter than this contain too few cardiac cycles for stable
+    interval statistics. Flagged, still processed when long enough to analyse.
+  min_analyzable_duration_s: >-
+    Below this duration the recording is excluded from processing entirely
+    because any window statistic would be dominated by a handful of beats.
+  flatline_std: >-
+    Per-axis standard deviation below which the axis carries no signal and is
+    treated as a flatline.
+  flatline_run_frac: >-
+    A run of identical consecutive samples longer than this fraction of the
+    recording indicates sensor dropout or held values.
+  clip_fraction: >-
+    Fraction of samples sitting exactly at a repeating extreme value above
+    which saturation is suspected.
+  coarse_quant_step: >-
+    Smallest non-zero step between unique values above which quantisation is
+    reported as coarse. Report-only; never an exclusion criterion.

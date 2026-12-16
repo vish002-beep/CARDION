@@ -1,0 +1,68 @@
+# CARDION Phase 3 - DSP configuration and benchmark run grid.
+#
+# Filter bands are CANDIDATE RANGES taken from the Phase 2 design, not tuned
+# values. Nothing here is claimed to be optimal: MSCardio has no reference
+# labels, so there is no objective function to optimise against.
+
+filters:
+  order: 4
+  bands:
+    # Broad band covering respiratory-rate baseline through SCG morphology.
+    wide: [0.5, 30.0]
+    # Alternative broad band, used to test sensitivity to the lower cutoff.
+    high: [1.0, 40.0]
+    # Narrow band aimed at the higher-frequency systolic morphology.
+    morphology: [20.0, 50.0]
+  # Zero-phase (sosfiltfilt) is used for offline analysis. The causal variant
+  # is run separately so the phase-delay penalty stays visible.
+  zero_phase: true
+
+peaks:
+  refractory_s: 0.30          # caps detectable rate at 200/min
+  smoothing_s: 0.10
+  threshold_k: 1.0
+  template_half_window_s: 0.15
+
+motion:
+  window_s: 0.5
+  factor: 3.0
+  min_segment_s: 10.0
+
+wavelet:
+  wavelet: db4
+  level: 5
+  mode: soft
+  threshold: universal
+
+# ---------------------------------------------------------------------------
+# Benchmark grid.
+#
+#   variant   : preprocessing chain
+#   channel   : which signal representation is analysed
+#   detector  : candidate peak detector
+#   peak_k    : threshold factor handed to the detector
+#
+# V3/V4 are skipped at run time (with a recorded reason) when the recording's
+# Nyquist frequency is too low to support the band.
+# ---------------------------------------------------------------------------
+runs:
+  - {run_id: "V0_raw@mag",        variant: V0_raw,      channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V1_detrend@mag",    variant: V1_detrend,  channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V2_bandpass@mag",   variant: V2_bandpass, channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V3_morph@mag",      variant: V3_morph,    channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V4_altband@mag",    variant: V4_altband,  channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V5_wavelet@mag",    variant: V5_wavelet,  channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V6_motion@mag",     variant: V6_motion,   channel: mag, detector: adaptive, peak_k: 1.0}
+  - {run_id: "V7_template@mag",   variant: V7_template, channel: mag, detector: template, peak_k: 1.0}
+
+  # Axis study: same preprocessing, different representation.
+  - {run_id: "V0_raw@x",          variant: V0_raw,      channel: x,   detector: adaptive, peak_k: 1.0}
+  - {run_id: "V0_raw@y",          variant: V0_raw,      channel: y,   detector: adaptive, peak_k: 1.0}
+  - {run_id: "V0_raw@z",          variant: V0_raw,      channel: z,   detector: adaptive, peak_k: 1.0}
+  - {run_id: "V2_bandpass@x",     variant: V2_bandpass, channel: x,   detector: adaptive, peak_k: 1.0}
+  - {run_id: "V2_bandpass@y",     variant: V2_bandpass, channel: y,   detector: adaptive, peak_k: 1.0}
+  - {run_id: "V2_bandpass@z",     variant: V2_bandpass, channel: z,   detector: adaptive, peak_k: 1.0}
+
+  # Threshold sensitivity: same pipeline, different detector threshold.
+  - {run_id: "V2_bandpass@mag_k0.5", variant: V2_bandpass, channel: mag, detector: adaptive, peak_k: 0.5}
+  - {run_id: "V2_bandpass@mag_k1.5", variant: V2_bandpass, channel: mag, detector: adaptive, peak_k: 1.5}

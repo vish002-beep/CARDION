@@ -1,0 +1,50 @@
+# ---------------------------------------------------------------------------
+# CARDION - ignore rules
+#
+# This file is written for the case where the project root becomes a Git
+# repository. At the time of writing the root is NOT a repository; only
+# CARDION/ is. It is kept here as intent documentation and for future use.
+# ---------------------------------------------------------------------------
+
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+.coverage.*
+htmlcov/
+build/
+dist/
+
+# Generated research artefacts (fully regenerable from source + dataset)
+artifacts/
+
+# Point-in-time safety snapshots (Phase 3 remediation; never committed)
+artifacts_pre_remediation/
+
+# Datasets: never committed
+datasets/
+data/
+research/MSCardio/MSCardio/
+
+# Upstream research clones (each has its own repository)
+research/
+
+# Editor / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Android build outputs (future phases)
+android/**/build/
+*.apk
+*.aab
+*.keystore

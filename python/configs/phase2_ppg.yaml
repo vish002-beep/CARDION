@@ -1,0 +1,84 @@
+# CARDION Phase 2 - PPG engine configuration.
+#
+# Every threshold below is an EXPLORATORY PPG HEURISTIC, not a validated
+# criterion. The engine is experimental and non-medical. Units are explicit in
+# field names. This PPG configuration is independent of the SCG configuration.
+# Processing mode is explicit:
+#   causal_live         - live-compatible causal processing only
+#   offline_zero_phase  - offline research processing, zero-phase filtering allowed
+# A caller may override the mode at load time; the override is included in the
+# configuration digest and reported in every engine result.
+
+schema_version: "1.0"
+
+processing:
+  mode: causal_live
+
+filters:
+  # Cardiac-band PPG band-pass separate from the SCG filter band (Hz).
+  order: 4
+  band_low_hz: 0.5
+  band_high_hz: 4.0
+
+timing:
+  # A discontinuity is declared when an inter-sample interval exceeds
+  # max(gap_rel_factor * nominal_interval, gap_abs_floor_s), where the nominal
+  # interval is 1 / PPGMetadata.nominal_sampling_rate_hz. Actual intervals are
+  # always measured from the recorded timestamps.
+  gap_rel_factor: 3.0
+  gap_abs_floor_s: 0.10
+  min_segment_duration_s: 10.0
+  # Intervals inside a filtered segment must stay within this relative
+  # deviation of the nominal interval; larger deviations become split
+  # boundaries rather than being treated as uniform sampling.
+  max_interval_deviation_ratio: 0.25
+
+missing_data:
+  # Missing samples remain missing; no interpolation across gaps is performed.
+  max_missing_fraction: 0.10
+  max_contiguous_missing_s: 0.50
+
+artifact:
+  # PPG-only exploratory artifact proxy: trailing rolling RMS of the absolute
+  # first difference relative to the segment's own median, used to split or
+  # reject gross bursts. It is not a validated motion/artifact classifier.
+  window_s: 1.0
+  factor: 3.0
+
+quality:
+  # Heuristic signal-quality inputs. Not validated against reference labels.
+  flatline_std: 1.0e-9
+  max_clipped_fraction: 0.02
+  # Only runs of identical rail-extreme values at least this long count toward
+  # saturation, to avoid treating ordinary rounded pulse peaks as rail clipping.
+  min_clipped_run_samples: 4
+  max_artifact_fraction: 0.25
+  # Score/category bands (exploratory heuristics):
+  #   unusable: score < min_quality_score
+  #   poor:     min_quality_score <= score < fair_min_score
+  #   fair:     fair_min_score <= score < good_min_score
+  #   good:     score >= good_min_score
+  min_quality_score: 0.35
+  fair_min_score: 0.55
+  good_min_score: 0.75
+  # Spectral flatness of the filtered PPG signal in the filter band is a coarse
+  # noise-likeness proxy. At/below threshold no noise penalty is applied; at or
+  # above ceiling the noise score is zero; linear in between.
+  noise_flatness_threshold: 0.50
+  noise_flatness_ceiling: 0.80
+
+estimation:
+  # Experimental candidate-rate search range, consistency limits, and live
+  # stale-estimate timeout. None of these values establishes clinical accuracy.
+  min_bpm: 40.0
+  max_bpm: 200.0
+  min_interval_count: 3
+  max_interval_cv: 0.20
+  stale_after_s: 5.0
+  # PPG candidate peak thresholds scale with the segment's robust amplitude
+  # span (95th - 5th percentile). Refractory is derived from max_bpm.
+  min_prominence_ratio: 0.25
+  min_height_ratio: 0.20
+  # Polarity handling for optical intensity: auto selects the dominant peak
+  # polarity from segment skewness; positive/negative force the sign.
+  polarity: auto
