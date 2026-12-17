@@ -230,7 +230,11 @@ def test_recorded_timestamps_and_within_tolerance_jitter_are_preserved(
     assert segment.timestamps_s[0] == pytest.approx(100.0)
     assert segment.duration_s == pytest.approx(timestamps[-1] - timestamps[0])
     assert segment.duration_s != pytest.approx((n - 1) / 50.0)
-    assert segment.measurements["max_interval_deviation_ratio"] == pytest.approx(0.15)
+    effective_dt = result.diagnostics["effective_sampling_interval_s"]
+    assert effective_dt == pytest.approx(0.0215)
+    assert segment.measurements["max_interval_deviation_ratio"] == pytest.approx(
+        abs(0.023 - effective_dt) / effective_dt
+    )
     assert result.diagnostics["n_gap_boundaries"] == 0
     assert result.diagnostics["n_irregular_interval_boundaries"] == 0
 
@@ -278,11 +282,12 @@ def test_irregular_sampling_boundaries_prevent_long_segments(ppg_config: PPGConf
     assert result.segments == ()
     assert result.failure_reason is UnavailableReason.IRREGULAR_SAMPLING
     assert "min_segment_duration_s" in (result.failure_detail or "")
-    # Only the 0.002 s intervals deviate beyond 25 % of the 0.02 s nominal
-    # interval; the 0.018 s intervals are within tolerance but still do not
-    # bridge the resulting sub-10 s candidate spans.
+    # Relative to the timestamp-derived effective interval (0.010 s midhinge of
+    # alternating 0.002 s and 0.018 s), every interval deviates by 80 % (> 25 %).
+    effective_dt = result.diagnostics["effective_sampling_interval_s"]
+    assert effective_dt == pytest.approx(0.010)
     expected_boundaries = int(
-        np.count_nonzero(np.abs(np.diff(irregular_t) - 0.02) > 0.25 * 0.02)
+        np.count_nonzero(np.abs(np.diff(irregular_t) - effective_dt) > 0.25 * effective_dt)
     )
     assert result.diagnostics["n_irregular_interval_boundaries"] == expected_boundaries
     assert result.diagnostics["n_processed_segments"] == 0

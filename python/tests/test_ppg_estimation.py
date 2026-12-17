@@ -640,3 +640,54 @@ def test_estimation_result_invariants_are_enforced():
                 "heart_rate_bpm": None,
             }
         )
+
+
+def test_windowed_normalization_recovers_resting_ppg_after_early_large_swing(
+    ppg_config: PPGConfig,
+):
+    fs = 30.0
+    n = 750  # 25 s
+    timestamps = _uniform(n, fs)
+    signal = _ppg_wave(n, fs=fs, bpm=72.0, noise=0.001, seed=19)
+    # 2.5 s larger early placement wave inside 0.8..3.3 s (~4x normal optical pulse swing).
+    early = (timestamps >= 0.8) & (timestamps <= 3.3)
+    signal[early] += 0.55 * np.sin(2.0 * np.pi * 1.1 * timestamps[early])
+    preprocessed, quality = _assess(signal, timestamps, config=ppg_config, nominal_fs=30.0)
+    assert quality.usable_segment_indices
+    result = estimate_ppg(preprocessed, quality, ppg_config)
+    assert result.estimate_status is EstimateStatus.EXPERIMENTAL_ESTIMATE
+    assert result.heart_rate_bpm == pytest.approx(72.0, abs=3.0)
+
+
+def test_isolated_outlier_subwindow_recovers_clean_ppg_estimate(ppg_config: PPGConfig):
+    fs = 50.0
+    n = 1300  # 26 s
+    timestamps = _uniform(n, fs)
+    clean = list(np.arange(5.0, timestamps[-1] - 0.3, 60.0 / 75.0))
+    early = [0.6, 0.96, 2.5, 2.86]  # extra close candidates + long gap early on
+    pulses = early + clean
+    signal = _pulse_signal(n, fs, pulses, seed=23, noise=0.001)
+    preprocessed, quality = _assess(signal, timestamps, config=ppg_config, nominal_fs=50.0)
+    assert quality.quality_category in {QualityCategory.GOOD, QualityCategory.FAIR}
+    result = estimate_ppg(preprocessed, quality, ppg_config)
+    assert result.estimate_status is EstimateStatus.EXPERIMENTAL_ESTIMATE
+    assert result.heart_rate_bpm == pytest.approx(75.0, abs=3.0)
+    assert result.diagnostics["consistent_subwindow_used"] is True
+    assert result.diagnostics["consistent_subwindow_duration_s"] >= 10.0
+
+
+def test_good_quality_non_periodic_ppg_remains_unavailable(ppg_config: PPGConfig):
+    fs = 50.0
+    n = 1100  # 22 s
+    timestamps = _uniform(n, fs)
+    rng = np.random.default_rng(31)
+    pulses = [0.8]
+    while pulses[-1] < timestamps[-1] - 1.5:
+        pulses.append(pulses[-1] + float(rng.uniform(0.45, 1.35)))
+    signal = _pulse_signal(n, fs, pulses, seed=31, noise=0.001)
+    preprocessed, quality = _assess(signal, timestamps, config=ppg_config, nominal_fs=50.0)
+    assert quality.quality_category in {QualityCategory.GOOD, QualityCategory.FAIR}
+    result = estimate_ppg(preprocessed, quality, ppg_config)
+    assert result.estimate_status is EstimateStatus.UNAVAILABLE
+    assert result.heart_rate_bpm is None
+    assert result.reason_code is UnavailableReason.NO_CONSISTENT_ESTIMATE

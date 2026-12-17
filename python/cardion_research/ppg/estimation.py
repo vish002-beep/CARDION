@@ -161,6 +161,12 @@ def estimate_ppg(
     if not _is_finite_number(nominal_fs_raw) or float(nominal_fs_raw) <= 0:
         raise ValueError("preprocessing diagnostics lack a valid nominal sampling rate")
     nominal_fs = float(nominal_fs_raw)
+    effective_fs_raw = preprocessed.diagnostics.get("effective_sampling_rate_hz")
+    effective_fs = (
+        float(effective_fs_raw)
+        if _is_finite_number(effective_fs_raw) and float(effective_fs_raw) > 0
+        else None
+    )
 
     experiment = config.estimation
     min_interval_s = 60.0 / float(experiment.max_bpm)
@@ -169,6 +175,8 @@ def estimate_ppg(
         "stage": "estimation",
         "config_digest": digest,
         "processing_mode": mode.value,
+        "nominal_sampling_rate_hz": nominal_fs,
+        "effective_sampling_rate_hz": effective_fs,
         "quality_reason_code": (
             quality.reason_code.value if quality.reason_code is not None else None
         ),
@@ -220,6 +228,9 @@ def estimate_ppg(
             diagnostics=diagnostics,
         )
 
+    if effective_fs is None:
+        raise ValueError("preprocessing diagnostics lack a valid effective sampling rate")
+
     segment_by_index = {
         segment.segment_index: segment for segment in preprocessed.segments
     }
@@ -235,6 +246,7 @@ def estimate_ppg(
     )
 
     all_intervals: list[float] = []
+    segment_times: list[np.ndarray] = []
     total_candidates = 0
     last_candidate_timestamp: float | None = None
     segment_candidate_diagnostics: list[dict[str, Any]] = []
@@ -242,17 +254,18 @@ def estimate_ppg(
     analyzed_sample_count = int(
         sum(segment.stop_sample - segment.start_sample for segment in usable_segments)
     )
-    distance_samples = max(1, int(round(min_interval_s * nominal_fs)))
+    distance_samples = max(1, int(round(min_interval_s * effective_fs)))
 
     for segment in usable_segments:
         detection = _detect_segment_peaks(
             segment=segment,
             config=config,
-            nominal_fs=nominal_fs,
+            effective_fs=effective_fs,
             min_interval_s=min_interval_s,
             distance_samples=distance_samples,
         )
         times = detection["candidate_times_s"]
+        segment_times.append(times)
         intervals = (
             np.diff(times) if times.size >= 2 else np.empty(0, dtype=np.float64)
         )
@@ -285,6 +298,7 @@ def estimate_ppg(
     diagnostics["n_intervals_total"] = int(len(all_intervals))
     # Intervals are formed only from consecutive candidates inside each segment.
     diagnostics["n_cross_gap_intervals"] = 0
+    diagnostics["consistent_subwindow_used"] = False
 
     if len(all_intervals) < int(experiment.min_interval_count):
         diagnostics["unavailable_detail"] = (
@@ -337,66 +351,73 @@ def estimate_ppg(
     diagnostics["interval_median_s"] = median_interval
     diagnostics["interval_cv"] = cv
 
-    if too_short > 0 or too_long > 0:
-        diagnostics["unavailable_detail"] = (
-            "candidate intervals fall outside configured BPM bounds or imply "
-            "false/missed candidate peaks"
-        )
-        return _unavailable(
-            mode=mode,
-            digest=digest,
-            reason=UnavailableReason.NO_CONSISTENT_ESTIMATE,
-            quality_category=quality.quality_category,
-            quality_score=quality.quality_score,
-            measurement_timestamp_s=last_candidate_timestamp,
-            analyzed_duration_s=analyzed_duration_s,
-            analyzed_sample_count=analyzed_sample_count,
-            diagnostics=diagnostics,
-        )
+    rate_tolerance = 1e-9 * float(experiment.max_bpm)
+    whole_bpm = 60.0 / median_interval if median_interval > 0 else float("nan")
+    whole_valid = (
+        too_short == 0
+        and too_long == 0
+        and np.isfinite(cv)
+        and cv <= float(experiment.max_interval_cv)
+        and np.isfinite(whole_bpm)
+        and float(experiment.min_bpm) - rate_tolerance
+        <= whole_bpm
+        <= float(experiment.max_bpm) + rate_tolerance
+    )
 
-    if not np.isfinite(cv) or cv > float(experiment.max_interval_cv):
-        diagnostics["unavailable_detail"] = (
-            f"candidate interval CV {cv:.6f} exceeds "
-            f"max_interval_cv={experiment.max_interval_cv}"
+    if whole_valid:
+        bpm = float(whole_bpm)
+        estimate_timestamp = last_candidate_timestamp
+    else:
+        subwindow = _best_consistent_ppg_subwindow(
+            segment_times=segment_times,
+            min_interval_s=min_interval_s,
+            max_interval_s=max_interval_s,
+            min_bpm=float(experiment.min_bpm),
+            max_bpm=float(experiment.max_bpm),
+            min_interval_count=int(experiment.min_interval_count),
+            max_interval_cv=float(experiment.max_interval_cv),
+            min_span_s=float(config.timing.min_segment_duration_s),
         )
-        return _unavailable(
-            mode=mode,
-            digest=digest,
-            reason=UnavailableReason.NO_CONSISTENT_ESTIMATE,
-            quality_category=quality.quality_category,
-            quality_score=quality.quality_score,
-            measurement_timestamp_s=last_candidate_timestamp,
-            analyzed_duration_s=analyzed_duration_s,
-            analyzed_sample_count=analyzed_sample_count,
-            diagnostics=diagnostics,
-        )
+        if subwindow is None:
+            if too_short > 0 or too_long > 0:
+                diagnostics["unavailable_detail"] = (
+                    "candidate intervals fall outside configured BPM bounds or imply "
+                    "false/missed candidate peaks"
+                )
+            elif not np.isfinite(cv) or cv > float(experiment.max_interval_cv):
+                diagnostics["unavailable_detail"] = (
+                    f"candidate interval CV {cv:.6f} exceeds "
+                    f"max_interval_cv={experiment.max_interval_cv}"
+                )
+            else:
+                diagnostics["unavailable_detail"] = (
+                    "candidate rate falls outside configured min_bpm/max_bpm bounds"
+                )
+            return _unavailable(
+                mode=mode,
+                digest=digest,
+                reason=UnavailableReason.NO_CONSISTENT_ESTIMATE,
+                quality_category=quality.quality_category,
+                quality_score=quality.quality_score,
+                measurement_timestamp_s=last_candidate_timestamp,
+                analyzed_duration_s=analyzed_duration_s,
+                analyzed_sample_count=analyzed_sample_count,
+                diagnostics=diagnostics,
+            )
+        diagnostics["consistent_subwindow_used"] = True
+        diagnostics["consistent_subwindow_start_s"] = subwindow["start_s"]
+        diagnostics["consistent_subwindow_stop_s"] = subwindow["stop_s"]
+        diagnostics["consistent_subwindow_duration_s"] = subwindow["duration_s"]
+        diagnostics["consistent_subwindow_interval_count"] = subwindow["n_intervals"]
+        diagnostics["consistent_subwindow_cv"] = subwindow["cv"]
+        bpm = subwindow["bpm"]
+        estimate_timestamp = subwindow["stop_s"]
 
-    bpm = 60.0 / median_interval if median_interval > 0 else float("nan")
     diagnostics["candidate_heart_rate_bpm"] = (
         float(bpm) if np.isfinite(bpm) else None
     )
-    rate_tolerance = 1e-9 * float(experiment.max_bpm)
-    if (
-        not np.isfinite(bpm)
-        or bpm < float(experiment.min_bpm) - rate_tolerance
-        or bpm > float(experiment.max_bpm) + rate_tolerance
-    ):
-        diagnostics["unavailable_detail"] = (
-            "candidate rate falls outside configured min_bpm/max_bpm bounds"
-        )
-        return _unavailable(
-            mode=mode,
-            digest=digest,
-            reason=UnavailableReason.NO_CONSISTENT_ESTIMATE,
-            quality_category=quality.quality_category,
-            quality_score=quality.quality_score,
-            measurement_timestamp_s=last_candidate_timestamp,
-            analyzed_duration_s=analyzed_duration_s,
-            analyzed_sample_count=analyzed_sample_count,
-            diagnostics=diagnostics,
-        )
 
-    if last_candidate_timestamp is None:
+    if estimate_timestamp is None:
         diagnostics["unavailable_detail"] = "no candidate timestamp available"
         return _unavailable(
             mode=mode,
@@ -411,7 +432,7 @@ def estimate_ppg(
         )
 
     if now_s is not None:
-        age = float(now_s) - float(last_candidate_timestamp)
+        age = float(now_s) - float(estimate_timestamp)
         diagnostics["stale_age_s"] = float(age)
         if age > float(experiment.stale_after_s):
             diagnostics["stale"] = True
@@ -424,7 +445,7 @@ def estimate_ppg(
                 reason=UnavailableReason.ESTIMATE_STALE,
                 quality_category=quality.quality_category,
                 quality_score=quality.quality_score,
-                measurement_timestamp_s=last_candidate_timestamp,
+                measurement_timestamp_s=estimate_timestamp,
                 analyzed_duration_s=analyzed_duration_s,
                 analyzed_sample_count=analyzed_sample_count,
                 diagnostics=diagnostics,
@@ -437,7 +458,7 @@ def estimate_ppg(
         heart_rate_bpm=float(bpm),
         quality_category=quality.quality_category,
         quality_score=quality.quality_score,
-        measurement_timestamp_s=float(last_candidate_timestamp),
+        measurement_timestamp_s=float(estimate_timestamp),
         analyzed_duration_s=analyzed_duration_s,
         analyzed_sample_count=analyzed_sample_count,
         reason_code=None,
@@ -445,11 +466,95 @@ def estimate_ppg(
     )
 
 
+def _best_consistent_ppg_subwindow(
+    *,
+    segment_times: list[np.ndarray],
+    min_interval_s: float,
+    max_interval_s: float,
+    min_bpm: float,
+    max_bpm: float,
+    min_interval_count: int,
+    max_interval_cv: float,
+    min_span_s: float,
+) -> dict[str, Any] | None:
+    """Find longest contiguous intra-segment pulse-peak slice meeting interval rules."""
+    tolerance = 1e-9
+    rate_tolerance = 1e-9 * max_bpm
+    best: dict[str, Any] | None = None
+    best_rank: tuple[int, float, float, float] | None = None
+
+    for times in segment_times:
+        m = int(times.size)
+        if m < min_interval_count + 1:
+            continue
+        intervals = np.diff(times)
+        valid = (
+            np.isfinite(intervals)
+            & (intervals > 0.0)
+            & (intervals >= min_interval_s - tolerance)
+            & (intervals <= max_interval_s + tolerance)
+        )
+        idx = 0
+        n_iv = int(intervals.size)
+        while idx < n_iv:
+            if not bool(valid[idx]):
+                idx += 1
+                continue
+            run_start = idx
+            while idx < n_iv and bool(valid[idx]):
+                idx += 1
+            run_stop = idx
+            if run_stop - run_start < min_interval_count:
+                continue
+            for i in range(run_start, run_stop - min_interval_count + 1):
+                for j in range(run_stop, i + min_interval_count - 1, -1):
+                    span_s = float(times[j] - times[i])
+                    if span_s < min_span_s:
+                        break
+                    sub = intervals[i:j]
+                    sub_mean = float(np.mean(sub))
+                    if sub_mean <= 0.0:
+                        continue
+                    sub_cv = float(np.std(sub) / sub_mean)
+                    if not np.isfinite(sub_cv) or sub_cv > max_interval_cv:
+                        continue
+                    sub_median = float(np.median(sub))
+                    if sub_median <= 0.0:
+                        continue
+                    sub_bpm = 60.0 / sub_median
+                    if not np.isfinite(sub_bpm):
+                        continue
+                    if (
+                        sub_bpm < min_bpm - rate_tolerance
+                        or sub_bpm > max_bpm + rate_tolerance
+                    ):
+                        continue
+                    rank = (
+                        int(j - i),
+                        round(span_s, 9),
+                        -round(sub_cv, 9),
+                        float(times[j]),
+                    )
+                    if best_rank is None or rank > best_rank:
+                        best_rank = rank
+                        best = {
+                            "start_s": float(times[i]),
+                            "stop_s": float(times[j]),
+                            "duration_s": span_s,
+                            "n_intervals": int(j - i),
+                            "median_interval_s": sub_median,
+                            "cv": sub_cv,
+                            "bpm": float(sub_bpm),
+                        }
+                    break
+    return best
+
+
 def _detect_segment_peaks(
     *,
     segment,
     config: PPGConfig,
-    nominal_fs: float,
+    effective_fs: float,
     min_interval_s: float,
     distance_samples: int,
 ) -> dict[str, Any]:
@@ -493,14 +598,49 @@ def _detect_segment_peaks(
             "prominence_threshold": float("nan"),
         }
     median_value = float(np.median(oriented))
-    prominence_threshold = float(config.estimation.min_prominence_ratio) * scale
-    height_threshold = median_value + float(config.estimation.min_height_ratio) * scale
-    peaks, _ = scipy_signal.find_peaks(
-        oriented,
-        distance=int(distance_samples),
-        prominence=prominence_threshold,
-        height=height_threshold,
-    )
+    prominence_ratio = float(config.estimation.min_prominence_ratio)
+    height_ratio = float(config.estimation.min_height_ratio)
+    prominence_threshold = prominence_ratio * scale
+    height_threshold = median_value + height_ratio * scale
+
+    n = int(oriented.size)
+    window_samples = max(8, int(round(4.0 * effective_fs)))
+    if n <= window_samples:
+        peaks, _ = scipy_signal.find_peaks(
+            oriented,
+            distance=int(distance_samples),
+            prominence=prominence_threshold,
+            height=height_threshold,
+        )
+    else:
+        global_iqr = float(np.percentile(oriented, 75.0) - np.percentile(oriented, 25.0))
+        floor_scale = max(1e-12, 0.25 * global_iqr)
+        step = max(1, window_samples // 8)
+        half = window_samples // 2
+        positions = list(range(0, n - 1, step))
+        positions.append(n - 1)
+        pos_arr = np.asarray(positions, dtype=np.float64)
+        grid_medians = np.empty(len(positions), dtype=np.float64)
+        grid_scales = np.empty(len(positions), dtype=np.float64)
+        for idx, pos in enumerate(positions):
+            start = max(0, pos - half)
+            stop = min(n, start + window_samples)
+            if stop == n and stop - start < window_samples:
+                start = max(0, n - window_samples)
+            chunk = oriented[start:stop]
+            lp5, lp50, lp95 = np.percentile(chunk, [5.0, 50.0, 95.0])
+            grid_medians[idx] = float(lp50)
+            grid_scales[idx] = max(float(lp95 - lp5), floor_scale)
+        idx_axis = np.arange(n, dtype=np.float64)
+        local_median = np.interp(idx_axis, pos_arr, grid_medians)
+        local_scale = np.interp(idx_axis, pos_arr, grid_scales)
+        normalised = (oriented - local_median) / local_scale
+        peaks, _ = scipy_signal.find_peaks(
+            normalised,
+            distance=int(distance_samples),
+            prominence=prominence_ratio,
+            height=height_ratio,
+        )
     times = np.asarray(segment.timestamps_s, dtype=np.float64)[peaks]
     return {
         "candidate_times_s": np.asarray(times, dtype=np.float64),

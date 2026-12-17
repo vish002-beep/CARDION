@@ -165,11 +165,32 @@ def detect_peaks_adaptive(
         return _empty("adaptive", 0.0, "too_short")
 
     env = envelope(x, fs_hz, smoothing_s=smoothing_s)
-    scale = float(np.percentile(env, 95))
-    if not np.isfinite(scale) or scale <= 0:
+    global_scale = float(np.percentile(env, 95))
+    if not np.isfinite(global_scale) or global_scale <= 0:
         return _empty("adaptive", 0.0, "no_envelope_scale")
 
-    env_normalised = env / scale
+    n = int(env.size)
+    window_samples = max(8, int(round(4.0 * fs_hz)))
+    if n <= window_samples:
+        env_normalised = env / global_scale
+    else:
+        floor_scale = max(1e-12, 0.25 * float(np.percentile(env, 75)))
+        step = max(1, window_samples // 8)
+        half = window_samples // 2
+        positions = list(range(0, n - 1, step))
+        positions.append(n - 1)
+        pos_arr = np.asarray(positions, dtype=np.float64)
+        grid_scales = np.empty(len(positions), dtype=np.float64)
+        for idx, pos in enumerate(positions):
+            start = max(0, pos - half)
+            stop = min(n, start + window_samples)
+            if stop == n and stop - start < window_samples:
+                start = max(0, n - window_samples)
+            local_p95 = float(np.percentile(env[start:stop], 95))
+            grid_scales[idx] = max(local_p95, floor_scale)
+        local_scale = np.interp(np.arange(n, dtype=np.float64), pos_arr, grid_scales)
+        env_normalised = env / local_scale
+
     distance = max(1, int(round(refractory_s * fs_hz)))
     height = 0.30 * k
     prominence = 0.10 * k

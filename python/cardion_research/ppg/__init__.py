@@ -39,8 +39,20 @@ from .quality import (
     PPGSegmentQuality,
     assess_ppg_quality,
 )
+from .sampling_rate import (
+    PPG_EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE,
+    PPG_MIN_RATE_EVIDENCE_INTERVALS,
+    PPG_MIN_STABILITY_BLOCK_INTERVALS,
+    PPG_RATE_CHANGE_RELATIVE_THRESHOLD,
+    PPGSamplingRateEstimate,
+    estimate_ppg_sampling_rate,
+)
 
 __all__ = [
+    "PPG_EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE",
+    "PPG_MIN_RATE_EVIDENCE_INTERVALS",
+    "PPG_MIN_STABILITY_BLOCK_INTERVALS",
+    "PPG_RATE_CHANGE_RELATIVE_THRESHOLD",
     "PPG_SIGNAL_UNITS",
     "PPGArtifactConfig",
     "PPGConfig",
@@ -58,11 +70,13 @@ __all__ = [
     "PPGPreprocessedSegment",
     "PPGQualityConfig",
     "PPGQualityResult",
+    "PPGSamplingRateEstimate",
     "PPGSegmentQuality",
     "PPGSkippedSegment",
     "PPGTimingConfig",
     "assess_ppg_quality",
     "estimate_ppg",
+    "estimate_ppg_sampling_rate",
     "load_ppg_config",
     "preprocess_ppg",
 ]

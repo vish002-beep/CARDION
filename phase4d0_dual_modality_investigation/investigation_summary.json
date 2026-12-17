@@ -1,0 +1,241 @@
+{
+  "phase": "4D.0",
+  "title": "CARDION Complete SCG + PPG BPM Estimation Failure Investigation",
+  "investigation_mode": "read_only",
+  "date": "2026-12-17",
+  "repository_state": {
+    "root_path": "C:\\Vishranth\\Projects\\Cardion",
+    "root_git_branch": "master",
+    "root_git_head": "aee6a59",
+    "root_git_clean": false,
+    "root_modified_tracked_files": [
+      "python/cardion_research/scg/__init__.py",
+      "python/cardion_research/scg/engine.py",
+      "python/cardion_research/scg/estimation.py",
+      "python/cardion_research/scg/inputs.py",
+      "python/cardion_research/scg/preprocessing.py",
+      "python/cardion_research/scg/quality.py"
+    ],
+    "root_untracked_paths": [
+      "CARDION/",
+      "phase4b2_scg_analysis_a5278227/",
+      "phase4c1_sampling_rate_investigation/",
+      "phase4c2_sampling_rate_implementation/",
+      "python/cardion_research/scg/sampling_rate.py",
+      "python/tests/fixtures/",
+      "python/tests/test_scg_hardware_rate_fixture.py",
+      "python/tests/test_scg_sampling_rate.py",
+      "python/tests/test_scg_sampling_rate_integration.py"
+    ],
+    "nested_android_git": {
+      "path": "C:\\Vishranth\\Projects\\Cardion\\CARDION",
+      "branch": "main",
+      "head": "520138a",
+      "clean": false,
+      "modified_files": [
+        "README.md"
+      ],
+      "untracked_paths": [
+        ".gitignore",
+        "app/",
+        "build.gradle.kts",
+        "gradle.properties",
+        "gradlew",
+        "gradlew.bat",
+        "settings.gradle.kts",
+        "gradle/"
+      ]
+    },
+    "existing_android_artifacts": {
+      "debug_apk": "CARDION/app/build/outputs/apk/debug/app-debug.apk",
+      "lint_report": "CARDION/app/build/reports/lint-results-debug.txt",
+      "lint_errors": 0,
+      "lint_warnings": 49,
+      "junit_xml_dir": "CARDION/app/build/test-results/testDebugUnitTest",
+      "junit_suites": 9,
+      "junit_total_tests": 85,
+      "junit_failures": 0,
+      "junit_errors": 0,
+      "junit_skipped": 0
+    },
+    "real_hardware_recordings_in_workspace": {
+      "scg": "Historical analysis only in phase4b2_scg_analysis_a5278227 (6469 samples, 51.888 s, 124.653 Hz; Phase 4C.2 replay gave quality=good 0.9949875, estimation=no_consistent_estimate with 12 candidates/11 intervals)",
+      "ppg": "None (0 real PPG recordings or diagnostic exports in workspace)"
+    }
+  },
+  "shared_application_hypotheses": {
+    "A_estimation_genuinely_returns_no_bpm": {
+      "verdict": true,
+      "status": "CONFIRMED"
+    },
+    "B_estimation_returns_bpm_but_ui_fails_to_display": {
+      "verdict": false,
+      "status": "CONFIRMED"
+    },
+    "C_estimation_never_executed": {
+      "verdict": false,
+      "status": "CONFIRMED"
+    },
+    "D_estimation_executed_but_result_discarded": {
+      "verdict": false,
+      "status": "CONFIRMED"
+    },
+    "E_ui_displays_signal_quality_independently_of_estimation_status": {
+      "verdict": true,
+      "status": "CONFIRMED"
+    }
+  },
+  "findings": [
+    {
+      "id": "P0-1",
+      "priority": "P0",
+      "modality": "shared",
+      "status": "CONFIRMED",
+      "title": "UI displays signal quality independently of estimation status and displays numeric score on UNUSABLE with 0.0 s analyzed",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/ui/MainActivity.kt:810-863",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/scg/SCGQuality.kt:142-145",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGQuality.kt:144-147"
+      ]
+    },
+    {
+      "id": "P0-2",
+      "priority": "P0",
+      "modality": "shared",
+      "status": "CONFIRMED",
+      "title": "Live ticker re-processes entire cumulative session from t=0 every 500 ms without trailing windowing",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/ui/MainActivity.kt:596-621",
+        "CARDION/app/src/main/kotlin/com/cardion/app/session/MeasurementSession.kt:234-256"
+      ]
+    },
+    {
+      "id": "P0-3",
+      "priority": "P0",
+      "modality": "shared",
+      "status": "CONFIRMED",
+      "title": "Pause/resume interruption bounds use raw monotonicNowS instead of sampleClockNow",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/session/MeasurementSession.kt:151-206",
+        "CARDION/app/src/main/kotlin/com/cardion/app/ui/MainActivity.kt:680",
+        "CARDION/app/src/main/kotlin/com/cardion/app/ui/MainActivity.kt:708"
+      ]
+    },
+    {
+      "id": "P1-SCG-1",
+      "priority": "P1",
+      "modality": "scg",
+      "status": "CONFIRMED",
+      "title": "SCG motionProfile includes static ~9.8 m/s^2 gravity, inflating threshold to ~29 m/s^2 and failing to reject handling bursts",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/scg/SCGPreprocessing.kt:65-91",
+        "python/cardion_research/qc/motion.py:32-68"
+      ]
+    },
+    {
+      "id": "P1-SCG-2",
+      "priority": "P1",
+      "modality": "scg",
+      "status": "CONFIRMED",
+      "title": "Causal SCG bandpass filters raw gravity-bearing axes without first-sample baseline anchoring",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/scg/SCGPreprocessing.kt:493-498",
+        "python/cardion_research/scg/preprocessing.py:627-641"
+      ]
+    },
+    {
+      "id": "P1-SCG-3",
+      "priority": "P1",
+      "modality": "scg",
+      "status": "CONFIRMED",
+      "title": "Global PCA and global p95 envelope scaling suppress resting cardiac SCG peaks in presence of transients",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/scg/SCGEstimation.kt:75-122",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/dsp/Peaks.kt:163-194",
+        "python/cardion_research/scg/estimation.py:433-455",
+        "python/cardion_research/dsp/peaks.py:142-186"
+      ]
+    },
+    {
+      "id": "P1-SCG-4",
+      "priority": "P1",
+      "modality": "scg",
+      "status": "CONFIRMED",
+      "title": "Zero outlier tolerance in SCG interval consistency rejects entire segment on any single missed/split peak",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/scg/SCGEstimation.kt:264-327",
+        "python/cardion_research/scg/estimation.py:282-382"
+      ]
+    },
+    {
+      "id": "P1-PPG-1",
+      "priority": "P1",
+      "modality": "ppg",
+      "status": "CONFIRMED",
+      "title": "PPG uses hardcoded 30.0 Hz nominal rate without Camera2 FPS range control or timestamp-derived effective sampling rate",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/acquisition/camera/CameraPpgAcquirer.kt:214-218",
+        "CARDION/app/src/main/kotlin/com/cardion/app/acquisition/camera/CameraPpgAcquirer.kt:296",
+        "CARDION/app/src/main/kotlin/com/cardion/app/session/MeasurementSession.kt:290-303",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGPreprocessing.kt:203-288",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGQuality.kt:42-46",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGEstimation.kt:103-107",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGEstimation.kt:184"
+      ]
+    },
+    {
+      "id": "P1-PPG-2",
+      "priority": "P1",
+      "modality": "ppg",
+      "status": "CONFIRMED",
+      "title": "PPG estimation uses global p95-p5/skewness scaling, 0.30 s refractory (dicrotic risk), and zero-outlier-tolerance interval checks",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGEstimation.kt:34-86",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/ppg/PPGEstimation.kt:224-287",
+        "python/cardion_research/ppg/estimation.py:289-397"
+      ]
+    },
+    {
+      "id": "P2-PPG-1",
+      "priority": "P2",
+      "modality": "ppg",
+      "status": "HYPOTHESIS",
+      "title": "Unlocked Camera2 AE/AWB and 8-bit Y luma extraction may yield low/non-pulsatile AC signal that passes PPGQuality (flatline_std=1e-9) and fails estimation",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/acquisition/camera/CameraPpgAcquirer.kt:214-218",
+        "CARDION/app/src/main/kotlin/com/cardion/app/acquisition/camera/CameraPpgAcquirer.kt:299-332",
+        "CARDION/app/src/main/kotlin/com/cardion/app/core/config/PPGConfig.kt:292-302"
+      ]
+    },
+    {
+      "id": "P2-SCG-1",
+      "priority": "P2",
+      "modality": "scg",
+      "status": "NOT YET VERIFIED",
+      "title": "Resting smartphone chest SCG cardiac SNR and AO/AC separability require physical recordings with reference HR",
+      "locations": [
+        "phase4b2_scg_analysis_a5278227/analysis_summary.json:477-568"
+      ]
+    },
+    {
+      "id": "P3-1",
+      "priority": "P3",
+      "modality": "shared",
+      "status": "CONFIRMED",
+      "title": "UI omits estimation unavailable_detail and candidate counts; CameraPpgAcquirer omits FPS/AE/timestamp-source telemetry; Android tests omit key failure scenarios",
+      "locations": [
+        "CARDION/app/src/main/kotlin/com/cardion/app/ui/MainActivity.kt:826-836",
+        "CARDION/app/src/main/kotlin/com/cardion/app/export/DiagnosticExporter.kt:241-290",
+        "CARDION/app/src/test/kotlin/com/cardion/app/"
+      ]
+    }
+  ],
+  "fresh_physical_recordings_required": true,
+  "repair_plan_summary": [
+    "Capture real Android PPG + resting SCG diagnostic .zip bundles (with Camera2 FPS/timestamp-source/AE telemetry) to verify device PPG behavior.",
+    "Add timestamp-derived effective sampling-rate contract and Camera2 FPS range control to PPG (separate from SCG).",
+    "Remove static gravity before SCG motionProfile RMS thresholding and add first-sample anchoring before causal SCG bandpass filtering.",
+    "Add bounded trailing live windowing in MainActivity, local/windowed peak normalization, and outlier-tolerant consistent-interval subwindowing without weakening safeguards.",
+    "Align MeasurementSession pause/resume interruptions to sampleClockNow and clarify UI quality/unavailable messaging."
+  ]
+}

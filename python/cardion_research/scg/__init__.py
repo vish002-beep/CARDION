@@ -29,6 +29,14 @@ from .preprocessing import (
     SCGSkippedSegment,
     preprocess_scg,
 )
+from .sampling_rate import (
+    EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE,
+    MIN_RATE_EVIDENCE_INTERVALS,
+    MIN_STABILITY_BLOCK_INTERVALS,
+    RATE_CHANGE_RELATIVE_THRESHOLD,
+    SamplingRateEstimate,
+    estimate_scg_sampling_rate,
+)
 from .quality import (
     SCGSegmentQuality,
     SCGQualityResult,
@@ -60,9 +68,15 @@ __all__ = [
     "SCGSegmentQuality",
     "SCGSkippedSegment",
     "SCGTimingConfig",
+    "SamplingRateEstimate",
     "SensorInterruption",
     "assess_scg_quality",
     "estimate_scg",
+    "estimate_scg_sampling_rate",
+    "EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE",
+    "MIN_RATE_EVIDENCE_INTERVALS",
+    "MIN_STABILITY_BLOCK_INTERVALS",
+    "RATE_CHANGE_RELATIVE_THRESHOLD",
     "load_scg_config",
     "preprocess_scg",
 ]

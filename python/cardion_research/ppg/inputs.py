@@ -51,6 +51,7 @@ class PPGMetadata:
 
     signal_units: str
     nominal_sampling_rate_hz: float
+    effective_sampling_rate_hz: float | None = None
     channel: str | None = None
     sensor_name: str | None = None
     platform: str | None = None
@@ -73,6 +74,13 @@ class PPGMetadata:
             raise PPGInputError(
                 "invalid_metadata",
                 "nominal_sampling_rate_hz must be finite and positive",
+            )
+        if self.effective_sampling_rate_hz is not None and not _finite_positive(
+            self.effective_sampling_rate_hz
+        ):
+            raise PPGInputError(
+                "invalid_metadata",
+                "effective_sampling_rate_hz must be finite and positive when set",
             )
         for name in (
             "channel",

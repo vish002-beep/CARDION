@@ -46,6 +46,10 @@ from ..qc.motion import motion_profile
 from ..qc.signal import clip_fraction
 from .config import SCGConfig
 from .inputs import SCGInput
+from .sampling_rate import (
+    EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE,
+    estimate_scg_sampling_rate,
+)
 
 SKIPPED_TOO_SHORT = "too_short"
 SKIPPED_TOO_SHORT_AFTER_ARTIFACT = "too_short_after_artifact_rejection"
@@ -238,8 +242,7 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
     digest = config.digest()
     mode = config.processing_mode
     n = data.n_samples
-    nominal_fs = float(data.metadata.nominal_sampling_rate_hz)
-    nominal_dt = 1.0 / nominal_fs
+    declared_nominal_fs = float(data.metadata.nominal_sampling_rate_hz)
 
     timestamps = data.timestamps_s
     missing_mask = np.asarray(data.missing_mask, dtype=np.bool_)
@@ -253,16 +256,29 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
     n_interrupted = int(np.count_nonzero(interrupted_mask))
     n_valid = int(np.count_nonzero(valid_mask))
 
-    if n >= 2:
+    rate_estimate = estimate_scg_sampling_rate(
+        timestamps,
+        missing_mask,
+        data.interruptions,
+        gap_rel_factor=float(config.timing.gap_rel_factor),
+        gap_abs_floor_s=float(config.timing.gap_abs_floor_s),
+        max_interval_deviation_ratio=float(
+            config.timing.max_interval_deviation_ratio
+        ),
+    )
+    effective_fs = rate_estimate.effective_sampling_rate_hz
+    effective_dt = rate_estimate.effective_sampling_interval_s
+
+    if n >= 2 and effective_dt is not None:
         dt = np.diff(timestamps)
         gap_threshold = max(
-            float(config.timing.gap_rel_factor) * nominal_dt,
+            float(config.timing.gap_rel_factor) * effective_dt,
             float(config.timing.gap_abs_floor_s),
         )
         gap_boundary = dt > gap_threshold
         irregular_boundary = (~gap_boundary) & (
-            np.abs(dt - nominal_dt)
-            > float(config.timing.max_interval_deviation_ratio) * nominal_dt
+            np.abs(dt - effective_dt)
+            > float(config.timing.max_interval_deviation_ratio) * effective_dt
         )
         # An interruption boundary matters only between two otherwise valid
         # adjacent samples (an interruption falling strictly between recorded
@@ -277,14 +293,10 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
                 & valid_adjacent
             )
     else:
-        dt = np.empty(0, dtype=np.float64)
-        gap_threshold = max(
-            float(config.timing.gap_rel_factor) * nominal_dt,
-            float(config.timing.gap_abs_floor_s),
-        )
-        gap_boundary = np.empty(0, dtype=np.bool_)
-        irregular_boundary = np.empty(0, dtype=np.bool_)
-        interruption_boundary = np.empty(0, dtype=np.bool_)
+        gap_threshold = None
+        gap_boundary = np.zeros(max(n - 1, 0), dtype=np.bool_)
+        irregular_boundary = np.zeros(max(n - 1, 0), dtype=np.bool_)
+        interruption_boundary = np.zeros(max(n - 1, 0), dtype=np.bool_)
 
     missing_runs = _true_runs(missing_mask)
     max_missing_run_samples = max(
@@ -301,7 +313,18 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
     diagnostics: dict[str, Any] = {
         "config_digest": digest,
         "processing_mode": mode.value,
-        "nominal_sampling_rate_hz": nominal_fs,
+        "nominal_sampling_rate_hz": declared_nominal_fs,
+        "effective_sampling_rate_hz": effective_fs,
+        "effective_sampling_interval_s": effective_dt,
+        "sampling_rate_validation_status": rate_estimate.status,
+        "sampling_rate_stability_status": rate_estimate.stability_status,
+        "sampling_rate_validation_reason": rate_estimate.validation_reason,
+        "sampling_rate_estimator": rate_estimate.to_dict(),
+        "metadata_effective_sampling_rate_hz": (
+            float(data.metadata.effective_sampling_rate_hz)
+            if data.metadata.effective_sampling_rate_hz is not None
+            else None
+        ),
         "n_input_samples": int(n),
         "n_valid_input_samples": int(n_valid),
         "n_missing_samples": int(n_missing),
@@ -320,7 +343,9 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
         "n_gap_boundaries": int(np.count_nonzero(gap_boundary)),
         "n_irregular_interval_boundaries": int(np.count_nonzero(irregular_boundary)),
         "n_interruption_boundaries": int(np.count_nonzero(interruption_boundary)),
-        "gap_threshold_s": float(gap_threshold),
+        "gap_threshold_s": (
+            float(gap_threshold) if gap_threshold is not None else None
+        ),
         "n_motion_rejected_samples": 0,
         "motion_rejected_fraction": 0.0,
         "n_base_segments": 0,
@@ -341,10 +366,101 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
             UnavailableReason.INSUFFICIENT_DATA,
             "input contains no samples",
         )
+    if n_missing == n:
+        return _result(
+            mode,
+            digest,
+            (),
+            (),
+            diagnostics,
+            UnavailableReason.MISSING_SAMPLES,
+            "all input samples are marked missing",
+        )
+    if n_interrupted > 0 and n_valid == 0:
+        return _result(
+            mode,
+            digest,
+            (),
+            (),
+            diagnostics,
+            UnavailableReason.GAP_OR_INTERRUPTION,
+            "all non-missing samples fall within explicit interruption intervals",
+        )
+    min_duration_s = float(config.timing.min_segment_duration_s)
+    if n == 1:
+        skipped_single = (
+            SCGSkippedSegment(
+                start_sample=0,
+                stop_sample=1,
+                reason=SKIPPED_TOO_SHORT,
+                duration_s=0.0,
+                diagnostics={"required_duration_s": min_duration_s},
+            ),
+        )
+        diagnostics["n_base_segments"] = 1
+        diagnostics["n_skipped_segments"] = 1
+        diagnostics["skipped_reason_counts"] = {SKIPPED_TOO_SHORT: 1}
+        return _result(
+            mode,
+            digest,
+            (),
+            skipped_single,
+            diagnostics,
+            UnavailableReason.INSUFFICIENT_DATA,
+            f"no contiguous valid segment reaches min_segment_duration_s={min_duration_s}",
+        )
+
+    if rate_estimate.status == "invalid_timestamps":
+        return _result(
+            mode,
+            digest,
+            (),
+            (),
+            diagnostics,
+            UnavailableReason.INVALID_INPUT,
+            f"sampling_rate: {rate_estimate.validation_reason}",
+        )
+    if rate_estimate.status == "insufficient_evidence" or effective_fs is None or effective_dt is None:
+        return _result(
+            mode,
+            digest,
+            (),
+            (),
+            diagnostics,
+            UnavailableReason.INSUFFICIENT_DATA,
+            "sampling_rate: insufficient timestamp interval evidence "
+            f"({rate_estimate.validation_reason})",
+        )
+    provided_effective = data.metadata.effective_sampling_rate_hz
+    if provided_effective is not None:
+        relative_error = abs(float(provided_effective) - effective_fs) / effective_fs
+        if relative_error > EFFECTIVE_RATE_METADATA_RELATIVE_TOLERANCE:
+            return _result(
+                mode,
+                digest,
+                (),
+                (),
+                diagnostics,
+                UnavailableReason.INVALID_INPUT,
+                "effective_sampling_rate_mismatch: "
+                f"metadata={float(provided_effective):.6f} "
+                f"estimated={effective_fs:.6f}",
+            )
+    if rate_estimate.stability_status == "rate_change":
+        return _result(
+            mode,
+            digest,
+            (),
+            (),
+            diagnostics,
+            UnavailableReason.IRREGULAR_SAMPLING,
+            "sampling_rate: significant sampling-rate change detected "
+            f"(rate_change_ratio={rate_estimate.rate_change_ratio})",
+        )
 
     try:
         sos = design_bandpass_sos(
-            nominal_fs,
+            effective_fs,
             float(config.filters.band_low_hz),
             float(config.filters.band_high_hz),
             int(config.filters.order),
@@ -375,7 +491,6 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
             detail = "no valid samples remain after excluding missing and interrupted samples"
         return _result(mode, digest, (), (), diagnostics, reason, detail)
 
-    min_duration_s = float(config.timing.min_segment_duration_s)
     zero_phase = mode is ProcessingMode.OFFLINE_ZERO_PHASE
     segments: list[SCGPreprocessedSegment] = []
     skipped: list[SCGSkippedSegment] = []
@@ -452,13 +567,14 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
 
         n_base = base_stop - base_start
         window_s_used = min(
-            float(config.motion.window_s), (n_base - 1) / nominal_fs
+            float(config.motion.window_s), (n_base - 1) / effective_fs
         )
         profile = motion_profile(
             xyz,
-            nominal_fs,
+            effective_fs,
             window_s=window_s_used,
             factor=float(config.motion.factor),
+            remove_gravity=True,
         )
         motion_mask = profile.rms > profile.motion_threshold
         n_motion = int(np.count_nonzero(motion_mask))
@@ -516,11 +632,14 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
                     data.z[run_start:run_stop],
                 )
             )
+            # Subtract each run's first sample per axis before causal/segment filtering so
+            # static gravitational DC offsets do not excite a filter step transient.
+            anchored_xyz = raw_xyz - raw_xyz[0:1, :]
             filtered_axes: list[np.ndarray] = []
             modes: list[str] = []
             for axis_index in range(3):
                 filtered, used_mode = apply_sos(
-                    raw_xyz[:, axis_index], sos, zero_phase=zero_phase
+                    anchored_xyz[:, axis_index], sos, zero_phase=zero_phase
                 )
                 filtered_axes.append(filtered)
                 modes.append(used_mode)
@@ -537,13 +656,14 @@ def preprocess_scg(data: SCGInput, config: SCGConfig) -> SCGPreprocessResult:
                 float(1.0 / np.median(run_dt)) if run_dt.size else float("nan")
             )
             run_max_deviation = (
-                float(np.max(np.abs(run_dt - nominal_dt)) / nominal_dt)
+                float(np.max(np.abs(run_dt - effective_dt)) / effective_dt)
                 if run_dt.size
                 else 0.0
             )
             measurements = {
                 "n_samples": int(run_stop - run_start),
                 "median_sampling_rate_hz": run_median_hz,
+                "effective_sampling_rate_hz": float(effective_fs),
                 "max_interval_deviation_ratio": run_max_deviation,
                 "axis_std": axis_stds,
                 "flatline_axes": flatline_axes,

@@ -399,3 +399,61 @@ def test_estimation_result_contract_invariants():
     )
     with pytest.raises(TypeError):
         valid.diagnostics["x"] = 1  # type: ignore[index]
+
+
+def test_windowed_normalization_recovers_resting_beats_after_localized_transient(
+    scg_config: SCGConfig,
+):
+    fs = 100.0
+    n = 2600  # 26 s
+    timestamps = _uniform(n, fs)
+    pulses = _regular_pulses(0.5, timestamps[-1] - 0.2, bpm=72.0)
+    xyz = _pulse_segment(n, pulses, fs=fs, seed=11)
+    # 2.5 s localized loud transient (~5x normal beat) spanning >5% of segment so global p95 jumps.
+    transient = (timestamps >= 2.0) & (timestamps <= 4.5)
+    xyz[transient, :] += 1.8 * np.sin(2.0 * np.pi * 2.5 * timestamps[transient, None])
+    preprocessed, quality = _prepare(_input(xyz, timestamps), scg_config)
+    assert quality.usable_segment_indices
+    result = estimate_scg(preprocessed, quality, scg_config)
+    assert result.estimate_status is EstimateStatus.EXPERIMENTAL_ESTIMATE
+    assert result.heart_rate_bpm == pytest.approx(72.0, abs=3.0)
+
+
+def test_isolated_outlier_subwindow_recovers_clean_scg_estimate(scg_config: SCGConfig):
+    fs = 100.0
+    n = 2600  # 26 s
+    timestamps = _uniform(n, fs)
+    period = 60.0 / 75.0
+    clean_pulses = np.arange(5.0, timestamps[-1] - 0.2, period)
+    # Early irregular/false & missed beats before t=5 s; clean >= 20 s afterwards.
+    early = np.array([0.8, 1.15, 2.75, 3.12])
+    pulses = np.concatenate((early, clean_pulses))
+    preprocessed, quality = _prepare(
+        _input(_pulse_segment(n, pulses, fs=fs, seed=14), timestamps), scg_config
+    )
+    assert quality.quality_category in {QualityCategory.GOOD, QualityCategory.FAIR}
+    result = estimate_scg(preprocessed, quality, scg_config)
+    assert result.estimate_status is EstimateStatus.EXPERIMENTAL_ESTIMATE
+    assert result.heart_rate_bpm == pytest.approx(75.0, abs=3.0)
+    assert result.diagnostics["consistent_subwindow_used"] is True
+    assert result.diagnostics["consistent_subwindow_duration_s"] >= 10.0
+
+
+def test_good_quality_non_periodic_scg_remains_unavailable(scg_config: SCGConfig):
+    fs = 100.0
+    n = 2200
+    timestamps = _uniform(n, fs)
+    # Aperiodic pulse train with good SNR/low spectral flatness across entire recording.
+    rng = np.random.default_rng(21)
+    pulses = [0.6]
+    while pulses[-1] < timestamps[-1] - 1.5:
+        pulses.append(pulses[-1] + float(rng.uniform(0.45, 1.35)))
+    preprocessed, quality = _prepare(
+        _input(_pulse_segment(n, np.asarray(pulses), fs=fs, seed=21), timestamps),
+        scg_config,
+    )
+    assert quality.quality_category in {QualityCategory.GOOD, QualityCategory.FAIR}
+    result = estimate_scg(preprocessed, quality, scg_config)
+    assert result.estimate_status is EstimateStatus.UNAVAILABLE
+    assert result.heart_rate_bpm is None
+    assert result.reason_code is UnavailableReason.NO_CONSISTENT_ESTIMATE

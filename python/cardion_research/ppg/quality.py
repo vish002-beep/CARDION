@@ -219,11 +219,18 @@ def assess_ppg_quality(
     if not _is_finite_number(nominal_fs_raw) or float(nominal_fs_raw) <= 0:
         raise ValueError("preprocessing diagnostics lack a valid nominal sampling rate")
     nominal_fs = float(nominal_fs_raw)
+    effective_fs_raw = diagnostics_in.get("effective_sampling_rate_hz")
+    if _is_finite_number(effective_fs_raw) and float(effective_fs_raw) > 0:
+        effective_fs: float | None = float(effective_fs_raw)
+    else:
+        effective_fs = None
 
     base_diagnostics: dict[str, Any] = {
         "config_digest": digest,
         "processing_mode": mode.value,
         "stage": "quality",
+        "nominal_sampling_rate_hz": nominal_fs,
+        "effective_sampling_rate_hz": effective_fs,
         "n_preprocessed_segments": len(preprocessed.segments),
         "n_skipped_preprocess_spans": len(preprocessed.skipped_segments),
         "preprocess_failure_reason": (
@@ -291,13 +298,16 @@ def assess_ppg_quality(
         artifact_rejected_fraction
     )
 
+    if effective_fs is None:
+        raise ValueError("preprocessing diagnostics lack a valid effective sampling rate")
+
     segment_qualities: list[PPGSegmentQuality] = []
     all_noise_available = True
     for segment in preprocessed.segments:
         quality_item, noise_available = _score_segment(
             segment=segment,
             config=config,
-            nominal_fs=nominal_fs,
+            effective_fs=effective_fs,
         )
         segment_qualities.append(quality_item)
         all_noise_available = all_noise_available and noise_available
@@ -395,7 +405,7 @@ def _score_segment(
     *,
     segment: PPGPreprocessedSegment,
     config: PPGConfig,
-    nominal_fs: float,
+    effective_fs: float,
 ) -> tuple[PPGSegmentQuality, bool]:
     measurements = segment.measurements
     clipped_fraction = _number_or_default(
@@ -436,7 +446,7 @@ def _score_segment(
         )
     )
 
-    noise_flatness, noise_available = _spectral_flatness(segment, config, nominal_fs)
+    noise_flatness, noise_available = _spectral_flatness(segment, config, effective_fs)
     if noise_flatness is None:
         noise_score = 1.0
     else:
@@ -489,7 +499,7 @@ def _score_segment(
 def _spectral_flatness(
     segment: PPGPreprocessedSegment,
     config: PPGConfig,
-    nominal_fs: float,
+    effective_fs: float,
 ) -> tuple[float | None, bool]:
     signal = np.asarray(segment.signal, dtype=np.float64)
     if signal.size < 8:
@@ -498,10 +508,10 @@ def _spectral_flatness(
     if not np.any(centred != 0):
         return None, False
     try:
-        frequencies, power = welch_psd(centred, nominal_fs, nperseg_s=4.0)
+        frequencies, power = welch_psd(centred, effective_fs, nperseg_s=4.0)
     except (SpectralError, ValueError):
         return None, False
-    nyquist = nominal_fs / 2.0
+    nyquist = effective_fs / 2.0
     low = float(config.filters.band_low_hz)
     high = min(float(config.filters.band_high_hz), nyquist * 0.99)
     mask = (frequencies >= low) & (frequencies <= high) & (power > 0)

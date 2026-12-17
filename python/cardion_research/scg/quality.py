@@ -215,15 +215,18 @@ def assess_scg_quality(
     digest = config.digest()
     mode = config.processing_mode
     diagnostics_in = preprocessed.diagnostics
-    nominal_fs_raw = diagnostics_in.get("nominal_sampling_rate_hz")
-    if not _is_finite_number(nominal_fs_raw) or float(nominal_fs_raw) <= 0:
-        raise ValueError("preprocessing diagnostics lack a valid nominal sampling rate")
-    nominal_fs = float(nominal_fs_raw)
+    effective_fs_raw = diagnostics_in.get("effective_sampling_rate_hz")
+    effective_fs: float | None = (
+        float(effective_fs_raw)
+        if _is_finite_number(effective_fs_raw) and float(effective_fs_raw) > 0
+        else None
+    )
 
     base_diagnostics: dict[str, Any] = {
         "config_digest": digest,
         "processing_mode": mode.value,
         "stage": "quality",
+        "effective_sampling_rate_hz": effective_fs,
         "n_preprocessed_segments": len(preprocessed.segments),
         "n_skipped_preprocess_spans": len(preprocessed.skipped_segments),
         "preprocess_failure_reason": (
@@ -265,6 +268,10 @@ def assess_scg_quality(
             analyzed_sample_count=0,
             diagnostics=diagnostics,
         )
+    if effective_fs is None:
+        raise ValueError(
+            "preprocessing diagnostics lack a valid effective sampling rate"
+        )
 
     missing_rejected = bool(
         diagnostics_in.get("missing_fraction_exceeded", False)
@@ -293,7 +300,7 @@ def assess_scg_quality(
         quality_item, noise_available = _score_segment(
             segment=segment,
             config=config,
-            nominal_fs=nominal_fs,
+            effective_fs=effective_fs,
         )
         segment_qualities.append(quality_item)
         all_noise_available = all_noise_available and noise_available
@@ -393,7 +400,7 @@ def _score_segment(
     *,
     segment: SCGPreprocessedSegment,
     config: SCGConfig,
-    nominal_fs: float,
+    effective_fs: float,
 ) -> tuple[SCGSegmentQuality, bool]:
     measurements = segment.measurements
     clipped_fraction = _number_or_default(measurements.get("clipped_fraction"), 0.0)
@@ -438,7 +445,9 @@ def _score_segment(
         )
     )
 
-    noise_flatness, noise_available = _spectral_flatness(segment, config, nominal_fs)
+    noise_flatness, noise_available = _spectral_flatness(
+        segment, config, effective_fs
+    )
     if noise_flatness is None:
         noise_score = 1.0
     else:
@@ -479,6 +488,7 @@ def _score_segment(
         "flatline_penalty": float(flatline_penalty),
         "duration_s": float(segment.duration_s),
         "n_samples": int(segment.stop_sample - segment.start_sample),
+        "effective_sampling_rate_hz": float(effective_fs),
     }
     return (
         SCGSegmentQuality(
@@ -495,16 +505,16 @@ def _score_segment(
 def _spectral_flatness(
     segment: SCGPreprocessedSegment,
     config: SCGConfig,
-    nominal_fs: float,
+    effective_fs: float,
 ) -> tuple[float | None, bool]:
     magnitude = np.asarray(segment.magnitude, dtype=np.float64)
     if magnitude.size < 8:
         return None, False
     try:
-        frequencies, power = welch_psd(magnitude, nominal_fs, nperseg_s=4.0)
+        frequencies, power = welch_psd(magnitude, effective_fs, nperseg_s=4.0)
     except (SpectralError, ValueError):
         return None, False
-    nyquist = nominal_fs / 2.0
+    nyquist = effective_fs / 2.0
     low = float(config.filters.band_low_hz)
     high = min(float(config.filters.band_high_hz), nyquist * 0.99)
     mask = (frequencies >= low) & (frequencies <= high) & (power > 0)

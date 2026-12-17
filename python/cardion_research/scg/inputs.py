@@ -53,11 +53,16 @@ class SCGMetadata:
         Must be one of ``SCG_ACCELERATION_UNITS``. No implicit default is
         supplied because sensor units must be stated by the caller.
     nominal_sampling_rate_hz:
-        The sensor's declared/nominal rate, positive and finite. This is
-        metadata only: actual sample times always come from ``timestamps_s``.
+        The declared/requested nominal rate, positive and finite. This is
+        provenance metadata only; processing uses the timestamp-derived
+        effective sampling rate, never an assumed 50 Hz fallback.
     sensor_name, platform, session_id, recording_id, subject_id, notes:
         Optional non-empty descriptive strings. They are passed through as
         caller metadata and are never inferred.
+    effective_sampling_rate_hz:
+        Optional validated timestamp-derived effective rate. When supplied it
+        must be finite and positive and is cross-checked by preprocessing
+        against the rate estimated from ``timestamps_s``.
     """
 
     acceleration_units: str
@@ -68,6 +73,7 @@ class SCGMetadata:
     recording_id: str | None = None
     subject_id: str | None = None
     notes: str | None = None
+    effective_sampling_rate_hz: float | None = None
 
     def __post_init__(self) -> None:
         if not isinstance(self.acceleration_units, str) or not self.acceleration_units.strip():
@@ -83,6 +89,13 @@ class SCGMetadata:
             raise SCGInputError(
                 "invalid_metadata",
                 "nominal_sampling_rate_hz must be finite and positive",
+            )
+        if self.effective_sampling_rate_hz is not None and not _finite_positive(
+            self.effective_sampling_rate_hz
+        ):
+            raise SCGInputError(
+                "invalid_metadata",
+                "effective_sampling_rate_hz must be finite and positive or None",
             )
         for name in (
             "sensor_name",

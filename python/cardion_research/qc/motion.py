@@ -29,18 +29,38 @@ def _windowed_mean(values: np.ndarray, window: int) -> np.ndarray:
     return np.convolve(values, kernel, mode="same")
 
 
+def _local_mean_valid(values: np.ndarray, window: int) -> np.ndarray:
+    """Sliding mean dividing by actual in-bounds count so constant offsets vanish identically."""
+    n = int(values.size)
+    if n == 0:
+        return np.empty(0, dtype=np.float64)
+    if window <= 1:
+        return values.astype(np.float64, copy=True)
+    left = window // 2
+    right = window - 1 - left
+    csum = np.empty(n + 1, dtype=np.float64)
+    csum[0] = 0.0
+    np.cumsum(values, out=csum[1:])
+    indices = np.arange(n)
+    starts = np.maximum(0, indices - left)
+    stops = np.minimum(n, indices + right + 1)
+    return (csum[stops] - csum[starts]) / (stops - starts)
+
+
 def motion_profile(
     xyz: np.ndarray,
     fs_hz: float,
     window_s: float = 0.5,
     factor: float = 3.0,
+    *,
+    remove_gravity: bool = False,
 ) -> MotionProfile:
     """Compute a rolling motion proxy and the fraction above threshold.
 
     The proxy is the rolling RMS of the acceleration magnitude relative to the
-    recording's own median RMS. A recording that is uniformly noisy and a
-    recording with a few violent bursts therefore behave differently, which is
-    the intended behaviour.
+    recording's own median RMS. When ``remove_gravity`` is True, each axis's
+    sliding local mean is subtracted before computing magnitude so static
+    gravitational acceleration does not dominate the baseline threshold.
     """
     xyz = np.asarray(xyz, dtype=np.float64)
     if xyz.ndim != 2 or xyz.shape[1] != 3:
@@ -48,8 +68,14 @@ def motion_profile(
     if fs_hz <= 0:
         raise ValueError("fs_hz must be positive")
 
-    magnitude = np.sqrt(np.sum(xyz**2, axis=1))
     window = max(1, int(round(window_s * fs_hz)))
+    if remove_gravity:
+        dynamic_x = xyz[:, 0] - _local_mean_valid(xyz[:, 0], window)
+        dynamic_y = xyz[:, 1] - _local_mean_valid(xyz[:, 1], window)
+        dynamic_z = xyz[:, 2] - _local_mean_valid(xyz[:, 2], window)
+        magnitude = np.sqrt(dynamic_x**2 + dynamic_y**2 + dynamic_z**2)
+    else:
+        magnitude = np.sqrt(np.sum(xyz**2, axis=1))
     rms = np.sqrt(np.maximum(_windowed_mean(magnitude**2, window), 0.0))
 
     jerk_magnitude = np.abs(np.diff(magnitude, prepend=magnitude[0]))

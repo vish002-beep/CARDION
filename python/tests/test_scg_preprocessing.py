@@ -121,7 +121,7 @@ def test_valid_causal_segment_preserves_timestamps_and_is_read_only(scg_config: 
     np.testing.assert_array_equal(segment.timestamps_s, timestamps)
     assert segment.filter_mode == "causal"
     assert segment.measurements["filter_mode"] == "causal"
-    np.testing.assert_allclose(segment.x, apply_sos(xyz[:, 0], design_bandpass_sos(100.0, 0.5, 30.0, 4), zero_phase=False)[0])
+    np.testing.assert_allclose(segment.x, apply_sos(xyz[:, 0] - xyz[0, 0], design_bandpass_sos(100.0, 0.5, 30.0, 4), zero_phase=False)[0])
     np.testing.assert_allclose(segment.magnitude, np.sqrt(segment.x**2 + segment.y**2 + segment.z**2))
     assert np.all(np.isfinite(segment.x)) and np.all(np.isfinite(segment.magnitude))
     for array in (segment.timestamps_s, segment.x, segment.y, segment.z, segment.magnitude):
@@ -316,8 +316,8 @@ def test_gap_splits_into_independent_segments_and_reports_boundaries(scg_config:
     assert first.timestamps_s[-1] < 17.0 <= second.timestamps_s[0]
 
     sos = design_bandpass_sos(100.0, 0.5, 30.0, 4)
-    np.testing.assert_allclose(first.x, apply_sos(xyz[:1500, 0], sos, zero_phase=False)[0])
-    np.testing.assert_allclose(second.x, apply_sos(xyz[1500:, 0], sos, zero_phase=False)[0])
+    np.testing.assert_allclose(first.x, apply_sos(xyz[:1500, 0] - xyz[0, 0], sos, zero_phase=False)[0])
+    np.testing.assert_allclose(second.x, apply_sos(xyz[1500:, 0] - xyz[1500, 0], sos, zero_phase=False)[0])
 
 
 def test_gap_with_short_residual_segments_is_unavailable_gap(scg_config: SCGConfig):
@@ -638,3 +638,52 @@ def test_result_contract_invariants_reject_inconsistent_states(
             duration_s=0.01,
             filter_mode="causal",
         )
+
+
+def test_gravity_bearing_motion_burst_is_detected_and_split_out(scg_config: SCGConfig):
+    fs = 100.0
+    n = 3000  # 30 s
+    timestamps = _uniform(n, fs=fs)
+    rng = np.random.default_rng(7)
+    xyz = np.column_stack(
+        (
+            np.full(n, 1.2) + 0.02 * np.sin(2.0 * np.pi * 1.2 * timestamps) + 0.005 * rng.standard_normal(n),
+            np.full(n, 0.8) + 0.02 * np.cos(2.0 * np.pi * 1.2 * timestamps) + 0.005 * rng.standard_normal(n),
+            np.full(n, 9.7) + 0.08 * np.sin(2.0 * np.pi * 1.2 * timestamps) + 0.005 * rng.standard_normal(n),
+        )
+    )
+    # 2 s handling burst at t = 14..16 s (~4.5 m/s^2) on top of ~9.8 m/s^2 gravity.
+    burst = slice(1400, 1600)
+    xyz[burst, 0] += 3.5 * np.sin(2.0 * np.pi * 3.0 * timestamps[burst])
+    xyz[burst, 2] += 3.0 * np.cos(2.0 * np.pi * 3.0 * timestamps[burst])
+
+    result = preprocess_scg(_input(xyz, timestamps, nominal_fs=50.0), scg_config)
+    assert result.failure_reason is None
+    assert len(result.segments) == 2
+    assert result.diagnostics["n_motion_rejected_samples"] >= 150
+    for segment in result.segments:
+        # First-sample anchoring prevents ~9.7 m/s^2 gravity step impulse at sample 0.
+        assert abs(float(segment.z[0])) < 0.05
+        assert float(np.max(np.abs(segment.z[:25]))) < 0.5
+
+
+def test_causal_first_sample_anchoring_eliminates_gravity_step_transient(
+    scg_config: SCGConfig,
+):
+    n = 1500
+    timestamps = _uniform(n, fs=100.0)
+    baseline = np.column_stack(
+        (
+            0.05 * np.sin(2.0 * np.pi * 1.234 * timestamps) + 0.005 * np.sin(2.0 * np.pi * 0.37 * timestamps),
+            0.03 * np.cos(2.0 * np.pi * 1.13 * timestamps),
+            0.04 * np.sin(2.0 * np.pi * 0.91 * timestamps),
+        )
+    )
+    with_gravity = baseline + np.array([1.2, -0.9, 9.7])
+    clean_res = preprocess_scg(_input(baseline, timestamps), scg_config)
+    grav_res = preprocess_scg(_input(with_gravity, timestamps), scg_config)
+    assert clean_res.failure_reason is None
+    assert grav_res.failure_reason is None
+    np.testing.assert_allclose(grav_res.segments[0].x, clean_res.segments[0].x, atol=1e-12)
+    np.testing.assert_allclose(grav_res.segments[0].y, clean_res.segments[0].y, atol=1e-12)
+    np.testing.assert_allclose(grav_res.segments[0].z, clean_res.segments[0].z, atol=1e-12)

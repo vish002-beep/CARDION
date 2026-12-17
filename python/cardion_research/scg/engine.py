@@ -171,6 +171,11 @@ def _input_diagnostics(data: SCGInput) -> dict[str, Any]:
         "recorded_time_span_s": float(data.time_span_s),
         "acceleration_units": metadata.acceleration_units,
         "nominal_sampling_rate_hz": float(metadata.nominal_sampling_rate_hz),
+        "effective_sampling_rate_hz": (
+            float(metadata.effective_sampling_rate_hz)
+            if metadata.effective_sampling_rate_hz is not None
+            else None
+        ),
         "sensor_name": metadata.sensor_name,
         "platform": metadata.platform,
         "session_id": metadata.session_id,
